@@ -53,7 +53,9 @@ jobs:
         with: { node-version: 24, cache: npm }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
-      - uses: android-actions/setup-android@v3
+      # The Ubuntu runner already ships the Android SDK; only add the platform this app compiles against.
+      - name: Android SDK platform
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" > /dev/null
       - run: npm ci
       - run: npm run build && npx cap sync android
       - name: Build APK
