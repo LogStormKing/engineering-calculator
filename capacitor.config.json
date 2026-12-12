@@ -1,0 +1,14 @@
+{
+  "appId": "app.engcalc.calculator",
+  "appName": "Engineering Calculator",
+  "webDir": "dist",
+  "backgroundColor": "#14161a",
+  "android": {
+    "backgroundColor": "#14161a"
+  },
+  "plugins": {
+    "SystemBars": {
+      "style": "DARK"
+    }
+  }
+}
