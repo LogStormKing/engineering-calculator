@@ -33,46 +33,52 @@ const LINE_TOKENS = {
 };
 
 // One key: { id, m: [label, action], s?: SHIFT [label, action], al?: ALPHA [label, action], cls?, digit? }
+// The upper keys sit on a 6-column grid in the same places as on the real calculator:
+// at: [row, column, column span]. The four arrow keys form a round pad in columns 3–4 of rows 1–2.
 const ROWS_TOP = [
   [
-    { id: 'shift', m: ['SHIFT', A('shift')], cls: 'shift' },
-    { id: 'alpha', m: ['ALPHA', A('alpha')], cls: 'alpha' },
-    { id: 'left', m: ['◀', A('left')], cls: 'nav' },
-    { id: 'up', m: ['▲', A('up')], cls: 'nav' },
-    { id: 'down', m: ['▼', A('down')], cls: 'nav' },
-    { id: 'right', m: ['▶', A('right')], cls: 'nav' },
-    { id: 'mode', m: ['MODE', A('menu', 'mode')], s: ['SETUP', A('menu', 'setup')], cls: 'ctl' },
+    { id: 'shift', at: [1, 1], m: ['SHIFT', A('shift')], cls: 'shift' },
+    { id: 'alpha', at: [1, 2], m: ['ALPHA', A('alpha')], cls: 'alpha' },
+    { id: 'mode', at: [1, 5, 2], m: ['MODE', A('menu', 'mode')], s: ['SETUP', A('menu', 'setup')], cls: 'ctl' },
+    { id: 'calc', at: [2, 1], m: ['CALC', A('calc')], s: ['SOLVE', A('solve')], al: ['=', T(tok('=', '=', 'eq'))] },
+    { id: 'int', at: [2, 2], m: ['∫□', TPL('int')], s: ['d/dx', TPL('ddx')], al: [':', T(tok(':', ';', 'sep'))] },
+    { id: 'inv', at: [2, 5], m: ['x⁻¹', T(tok('⁻¹', '^(-1)', 'post'))], s: ['x!', T(tok('!', '!', 'post'))] },
+    { id: 'logab', at: [2, 6], m: ['logₐb', TPL('logab')], s: ['Σ', TPL('sigma')] },
   ],
   [
-    { id: 'calc', m: ['CALC', A('calc')], s: ['SOLVE', A('solve')], al: ['=', T(tok('=', '=', 'eq'))] },
-    { id: 'int', m: ['∫□', TPL('int')], s: ['d/dx', TPL('ddx')], al: [':', T(tok(':', ';', 'sep'))] },
-    { id: 'inv', m: ['x⁻¹', T(tok('⁻¹', '^(-1)', 'post'))], s: ['x!', T(tok('!', '!', 'post'))] },
-    { id: 'logab', m: ['logₐb', TPL('logab')], s: ['Σ', TPL('sigma')] },
     { id: 'frac', m: ['□⁄□', TPL('frac')], s: ['□□⁄□', TPL('mixed')] },
     { id: 'sqrt', m: ['√□', TPL('sqrt')], s: ['∛', TPL('cbrt')] },
-  ],
-  [
     { id: 'x2', m: ['x²', T(tok('²', '^2', 'post'))], s: ['x³', T(tok('³', '^3', 'post'))] },
     { id: 'pow', m: ['xʸ', TPL('pow')], s: ['ˣ√', TPL('root')] },
     { id: 'log', m: ['log', T(fn('log(', 'log('))], s: ['10ˣ', A('tenPow')] },
     { id: 'ln', m: ['ln', T(fn('ln(', 'ln('))], s: ['eˣ', A('ePow')] },
-    { id: 'neg', m: ['(−)', T(tok('-', '-'))], al: ['A', VAR('A')] },
-    { id: 'dmsk', m: ['°\'"', A('dms')], s: ['FACT', A('fact')], al: ['B', VAR('B')] },
   ],
   [
+    { id: 'neg', m: ['(−)', T(tok('-', '-'))], al: ['A', VAR('A')] },
+    { id: 'dmsk', m: ['°\'"', A('dms')], s: ['FACT', A('fact')], al: ['B', VAR('B')] },
     { id: 'hyp', m: ['hyp', A('hyp')], s: ['Abs', TPL('abs')], al: ['C', VAR('C')] },
     { id: 'sin', m: ['sin', A('trig', 'sin')], s: ['sin⁻¹', A('trig', 'asin')], al: ['D', VAR('D')] },
     { id: 'cos', m: ['cos', A('trig', 'cos')], s: ['cos⁻¹', A('trig', 'acos')], al: ['E', VAR('E')] },
     { id: 'tan', m: ['tan', A('trig', 'tan')], s: ['tan⁻¹', A('trig', 'atan')], al: ['F', VAR('F')] },
-    { id: 'open', m: ['(', T(tok('(', '(', 'open'))] },
-    { id: 'close', m: [')', T(tok(')', ')', 'close'))], s: [',', T(tok(',', ',', 'comma'))], al: ['X', VAR('X')] },
   ],
   [
     { id: 'rcl', m: ['RCL', A('rcl')], s: ['STO', A('sto')] },
     { id: 'eng', m: ['ENG', A('eng', 1)], s: ['←', A('eng', -1)] },
+    { id: 'open', m: ['(', T(tok('(', '(', 'open'))] },
+    { id: 'close', m: [')', T(tok(')', ')', 'close'))], s: [',', T(tok(',', ',', 'comma'))], al: ['X', VAR('X')] },
     { id: 'sd', m: ['S⇔D', A('sd')], s: ['ab/c⇔d/c', A('mixedToggle')], al: ['Y', VAR('Y')] },
     { id: 'mplus', m: ['M+', A('mplus', 1)], s: ['M−', A('mplus', -1)], al: ['M', VAR('M')] },
   ],
+];
+// Rows 3–5 fill all six columns in order.
+ROWS_TOP.slice(1).forEach((row, r) => row.forEach((key, c) => { key.at = [r + 3, c + 1]; }));
+
+// Round arrow pad: ▲ ◀ ▶ ▼ around the middle.
+const NAV_KEYS = [
+  { id: 'up', m: ['▲', A('up')], cls: 'nav n-up' },
+  { id: 'left', m: ['◀', A('left')], cls: 'nav n-left' },
+  { id: 'right', m: ['▶', A('right')], cls: 'nav n-right' },
+  { id: 'down', m: ['▼', A('down')], cls: 'nav n-down' },
 ];
 
 const D = (d, extra = {}) => ({ id: `d${d}`, m: [d, T(num(d))], cls: 'num', digit: Number(d), ...extra });
@@ -169,25 +175,41 @@ export function initKeypad(root, engine, { onSettings }) {
   const line = root.querySelector('.line');
   const res = root.querySelector('.res');
 
+  function keyButton(key) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `key ${key.cls ?? 'fn'}`;
+    b.innerHTML = '<span class="lbl"><span class="ls"></span><span class="la"></span></span><span class="lm"></span>';
+    b.addEventListener('click', () => press(key));
+    key.el = b;
+    return b;
+  }
+
   function buildRows(container, rows) {
     for (const row of rows) {
       const r = document.createElement('div');
       r.className = 'krow';
-      for (const key of row) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = `key ${key.cls ?? 'fn'}`;
-        b.innerHTML = '<span class="lbl"><span class="ls"></span><span class="la"></span></span><span class="lm"></span>';
-        b.addEventListener('click', () => press(key));
-        r.append(b);
-        key.el = b;
-      }
+      for (const key of row) r.append(keyButton(key));
       container.append(r);
     }
   }
-  buildRows(root.querySelector('.top'), ROWS_TOP);
+
+  // Upper keys: grid with the round arrow pad in the middle of the first two rows.
+  function buildTop(container) {
+    for (const key of ROWS_TOP.flat()) {
+      const b = keyButton(key);
+      const [row, col, span = 1] = key.at;
+      b.style.gridArea = `${row} / ${col} / span 1 / span ${span}`;
+      container.append(b);
+    }
+    const pad = document.createElement('div');
+    pad.className = 'navpad';
+    for (const key of NAV_KEYS) pad.append(keyButton(key));
+    container.append(pad);
+  }
+  buildTop(root.querySelector('.top'));
   buildRows(root.querySelector('.nums'), ROWS_NUM);
-  const allKeys = [...ROWS_TOP.flat(), ...ROWS_NUM.flat()];
+  const allKeys = [...ROWS_TOP.flat(), ...NAV_KEYS, ...ROWS_NUM.flat()];
 
   /** The key as it works in the current mode. */
   function face(key) {

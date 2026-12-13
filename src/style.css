@@ -309,8 +309,28 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .key.del { background: #4a5ea8; }
 .key.eq { background: var(--accent); color: #08121f; }
 .key.eq .lm { font-size: 22px; }
-.top .krow:first-child .key { padding-top: 7px; }
-.top .krow:first-child .key .lbl { display: none; }
+.pad.top { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.top .key.shift .lbl, .top .key.alpha .lbl { visibility: hidden; }
+
+/* Round arrow pad between ALPHA and MODE, two rows high (like the real calculator). */
+.navpad {
+  grid-area: 1 / 3 / span 2 / span 2;
+  display: grid;
+  grid-template: 1fr .35fr 1fr / 1fr 1.2fr 1fr;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 50%;
+  background: #1c2027;
+  box-shadow: inset 0 0 0 2px #2b313b;
+}
+.navpad .key { padding: 0; justify-content: center; border-radius: 8px; background: #2b313b; }
+.navpad .key .lbl { display: none; }
+.navpad .key .lm { font-size: 12px; }
+.navpad .n-up { grid-area: 1 / 2; border-radius: 14px 14px 6px 6px; }
+.navpad .n-down { grid-area: 3 / 2; border-radius: 6px 6px 14px 14px; }
+/* Left / right run the full height of the pad: bigger touch targets. */
+.navpad .n-left { grid-area: 1 / 1 / span 3; border-radius: 50% 6px 6px 50%; }
+.navpad .n-right { grid-area: 1 / 3 / span 3; border-radius: 6px 50% 50% 6px; }
 
 /* ---------- keypad mode screens ---------- */
 .lcd.wide { min-height: 190px; }

@@ -1,6 +1,6 @@
 [package]
 name = "engineering-calculator"
-version = "0.1.0"
+version = "0.1.1"
 description = "Engineering calculator"
 authors = []
 license = ""
