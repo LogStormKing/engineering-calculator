@@ -43,7 +43,7 @@ export function initGraph(root) {
     compiled = state.funcs.map((f) => {
       if (!f.expr.trim()) return null;
       try {
-        const code = engine.math.parse(f.expr.replace(/^\s*y\s*=/, '')).compile();
+        const code = engine.parse(f.expr.replace(/^\s*y\s*=/, '')).compile();
         const scope = new Map();
         const fn = (x) => {
           scope.set('x', x);

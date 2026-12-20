@@ -112,6 +112,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   color: var(--accent);
   border-radius: 6px;
   padding: 4px 6px;
+  flex: none;
 }
 
 .chips {
@@ -386,4 +387,87 @@ body.wide { max-width: 1200px; }
   .tabs .tab { padding: 6px 10px; }
   .tab .badge { display: none; }
   .pill { padding: 5px 8px; }
+}
+
+/* ---------- copy, steps, keypad history, formula book ---------- */
+.copy {
+  font: 600 11px/1 var(--mono);
+  border: 1px solid var(--panel-2);
+  background: none;
+  color: var(--muted);
+  border-radius: 6px;
+  padding: 4px 6px;
+  flex: none;
+}
+.copy:hover { color: var(--text); }
+
+.steps { margin: 8px 0 4px; padding: 10px 12px 10px 32px; background: var(--panel); border-radius: 8px; font-size: 14px; }
+.steps li { margin-bottom: 10px; }
+.steps li:last-child { margin-bottom: 0; }
+.s-rule { color: var(--extra); font-weight: 600; }
+.s-detail { color: var(--muted); font: 13px/1.5 var(--mono); overflow-wrap: anywhere; }
+.s-text { font: 15px/1.5 var(--mono); overflow-wrap: anywhere; }
+
+.kbar { display: flex; gap: 6px; }
+.kbar button {
+  border: 1px solid var(--panel-2);
+  background: var(--panel);
+  border-radius: 8px;
+  padding: 4px 12px;
+  font-size: 13px;
+}
+.kbar button.on { border-color: var(--accent); color: var(--accent); }
+.kbar button:disabled { opacity: .4; cursor: default; }
+.kbar [data-act=formulas] { margin-left: auto; }
+.kbar .badge { margin: 0 0 0 4px; font-size: 9px; padding: 2px 4px; }
+
+.pads { position: relative; display: flex; flex-direction: column; gap: 10px; }
+.khist[hidden] { display: none; }
+.khist {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  background: var(--panel);
+  border-radius: 10px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.khist-row { flex: none; border: 0; border-radius: 8px; background: var(--panel-2); padding: 8px 12px; text-align: left; font-family: var(--mono); }
+.khist-row:hover { outline: 1px solid var(--accent); }
+.khist-row:first-child { margin-top: auto; }
+.khist-q { color: var(--muted); font-size: 16px; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+.khist-q .slot.empty { border-color: var(--muted); }
+.khist-a { text-align: right; font-size: 19px; overflow-wrap: anywhere; }
+.khist-empty { margin: auto; color: var(--muted); }
+.khist-clear { flex: none; border: 0; background: none; color: var(--muted); padding: 8px; font-size: 13px; }
+
+.book h2 { padding-right: 32px; }
+.f-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.f-btn { border: 1px solid #3a2c55; background: var(--panel-2); border-radius: 8px; padding: 8px 14px; max-width: 100%; overflow-wrap: anywhere; }
+.f-btn.go { background: var(--extra); color: #170b2b; font-weight: 600; }
+.f-btn.danger { color: var(--error); }
+.f-list { display: flex; flex-direction: column; gap: 4px; }
+.f-item { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; border: 0; background: var(--panel-2); border-radius: 8px; padding: 9px 12px; text-align: left; }
+.f-item:hover { outline: 1px solid var(--extra); }
+.f-expr { font-family: var(--mono); color: var(--extra); overflow-wrap: anywhere; }
+.f-expr.big { font-size: 19px; }
+.f-note { color: var(--muted); font-size: 13px; margin: 8px 0; }
+.f-row { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 10px; margin-bottom: 6px; font-family: var(--mono); }
+.f-row input { min-width: 0; background: var(--bg); color: var(--text); border: 1px solid var(--panel-2); border-radius: 8px; padding: 8px 10px; font: 16px var(--mono); outline: none; }
+.f-row input:focus { border-color: var(--extra); }
+.f-out { display: flex; align-items: center; gap: 12px; min-height: 32px; font: 21px var(--mono); overflow-wrap: anywhere; }
+.f-out.bad { color: var(--error); font-size: 15px; }
+
+/* Short phones: the whole keypad fits without scrolling. */
+@media (max-height: 760px) {
+  .topbar { padding-bottom: 6px; }
+  .keypad { gap: 6px; padding-bottom: max(6px, env(safe-area-inset-bottom)); }
+  .lcd { min-height: 112px; padding-bottom: 6px; }
+  .res { min-height: 34px; font-size: 24px; }
+  .pads { gap: 6px; }
+  .pad, .pad.top { gap: 4px; }
+  .key { padding: 1px 2px 3px; }
+  .nums .key .lm { font-size: 18px; line-height: 1.25; }
 }

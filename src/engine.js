@@ -2,7 +2,10 @@
 // Numeric work: math.js. Symbolic work (EXTRA): nerdamer.
 import { create, all } from 'mathjs';
 import nerdamer from 'nerdamer';
-import { formatValue, display, DISPLAY_DIGITS } from './format.js';
+import { formatValue, toFraction, display, DISPLAY_DIGITS } from './format.js';
+import { integrate, derivativeAt, newton } from './numeric.js';
+import { equationSteps } from './steps.js';
+import { normalizeInput, parseExpression, splitTopLevel } from './input.js';
 import {
   solveLinear, polyRoots, statSummary, estimateX, estimateY, normalP, normalQ, normalR,
   CONSTANTS, convert,
@@ -12,6 +15,13 @@ import {
 export const EXTRA_FUNCS = ['diff', 'integrate', 'expand', 'factor', 'simplify', 'limit', 'ssolve'];
 
 export const MEMORY_VARS = ['A', 'B', 'C', 'D', 'E', 'F', 'X', 'Y', 'M'];
+
+/** The Casio holds numbers below 10^100 and above 10^-99: beyond that Math ERROR, or 0. */
+export function inCasioRange(x) {
+  if (Math.abs(x) >= 1e100) throw new Error('Math ERROR');
+  return Math.abs(x) < 1e-99 ? 0 : x;
+}
+
 const ANGLE_TO_RAD = { DEG: Math.PI / 180, RAD: 1, GRA: Math.PI / 200 };
 
 export function createEngine() {
@@ -25,7 +35,7 @@ export function createEngine() {
   state.scope.set('Ans', 0);
 
   const k = () => ANGLE_TO_RAD[state.angle];
-  const original = { arg: math.arg, log: math.log, sin: math.sin, cos: math.cos, tan: math.tan, asin: math.asin, acos: math.acos, atan: math.atan };
+  const original = { pow: math.pow, arg: math.arg, log: math.log, sin: math.sin, cos: math.cos, tan: math.tan, asin: math.asin, acos: math.acos, atan: math.atan };
   const toRad = (x) => (typeof x === 'number' ? x * k() : math.multiply(x, k()));
   const fromRad = (x) => (typeof x === 'number' ? x / k() : math.divide(x, k()));
   // Exact zeros like Casio: sin(180°) = 0, not 1.2e-16.
@@ -47,6 +57,15 @@ export function createEngine() {
       ln: (x) => original.log(x),
       nPr: (n, r) => math.permutations(n, r),
       nCr: (n, r) => math.combinations(n, r),
+      // Casio: 0^0 is an error, and a negative base with an odd root stays real: (-8)^(1/3) = -2.
+      pow: (a, b) => {
+        if (a === 0 && b === 0) throw new Error('Math ERROR');
+        if (typeof a === 'number' && typeof b === 'number' && a < 0 && !Number.isInteger(b)) {
+          const f = toFraction(b, 1000);
+          if (f && f.d % 2 === 1) return (f.n % 2 ? -1 : 1) * (-a) ** b;
+        }
+        return original.pow(a, b);
+      },
       // Pol / Rec: like the Casio, the two results also go to X and Y.
       Pol: (x, y) => {
         const r = Math.hypot(x, y);
@@ -172,6 +191,10 @@ export function createEngine() {
     return (v) => {
       local.set(name, v);
       const y = code.evaluate(local);
+      if (y?.isComplex) {
+        if (Math.abs(y.im) > 1e-14 * Math.abs(y.re)) throw new Error('Math ERROR');
+        return y.re;
+      }
       if (typeof y !== 'number') {
         const n = math.number(y);
         if (typeof n !== 'number') throw new Error('Math ERROR');
@@ -183,7 +206,7 @@ export function createEngine() {
   const num = (node, scope) => math.number(node.compile().evaluate(scope));
 
   function integral(args, _m, scope) {
-    // A 4th argument (tolerance, LineIO on the Casio) is accepted and ignored: we always use 1e-12.
+    // A 4th argument (tolerance, LineIO on the Casio) is accepted and ignored: we always use the best we can.
     if (args.length !== 3 && args.length !== 4) throw new Error('Syntax ERROR: integral(f, a, b)');
     const f = makeFn(args[0], scope, pickVar(args[0]));
     return integrate(f, num(args[1], scope), num(args[2], scope));
@@ -231,17 +254,38 @@ export function createEngine() {
 
   // ---- EXTRA: symbolic math via nerdamer ----
   const EXTRA_RE = new RegExp(`^\\s*(${EXTRA_FUNCS.join('|')})\\s*\\((.*)\\)\\s*$`, 's');
+  // nerdamer's log is the natural logarithm; ours is base 10 and ln is natural.
+  function toNerdamer(text) {
+    return parseExpression(math, text).transform((n) => {
+      if (!n.isFunctionNode) return n;
+      const call = (name, arg) => new math.FunctionNode(name, [arg]);
+      if (n.fn.name === 'ln') return call('log', n.args[0]);
+      if (n.fn.name !== 'log') return n;
+      if (n.args.length === 1) return call('log10', n.args[0]);
+      return new math.ParenthesisNode(new math.OperatorNode('/', 'divide', [call('log', n.args[1]), call('log', n.args[0])]));
+    }).toString({ implicit: 'show' });
+  }
+  const fromNerdamer = (text) => text
+    .replace(/\blog\(/g, 'ln(')
+    .replace(/\blog10\(/g, 'log(')
+    .replace(/\^-([\w.]+)/g, '^(-$1)');
+
   function symbolic(fnName, inner) {
+    const args = splitTopLevel(inner);
     if (fnName === 'ssolve') {
-      const [eq, v = 'x'] = splitTopLevel(inner);
-      const expr = eq.includes('=') ? eq.replace(/(.*)=(.*)/, '($1)-($2)') : eq;
-      return nerdamer.solve(expr, v.trim()).text();
+      const [eq, v = 'x'] = args;
+      // Polynomials with rational roots or square roots come out tidier from the worked solution.
+      const roots = equationSteps(eq, v.trim())?.roots;
+      if (roots?.length) return `{${roots.join(', ')}}`;
+      const sides = eq.split('=').map(toNerdamer);
+      const expr = sides.length > 1 ? `(${sides[0]})-(${sides[1]})` : sides[0];
+      return fromNerdamer(nerdamer.solve(expr, v.trim()).text());
     }
-    return nerdamer(`${fnName}(${inner})`).text();
+    return fromNerdamer(nerdamer(`${fnName}(${args.map(toNerdamer).join(',')})`).text());
   }
 
   function evaluate(input) {
-    const text = input.trim();
+    const text = normalizeInput(input).trim();
     if (!text) return null;
     const m = text.match(EXTRA_RE);
     if (m) {
@@ -252,7 +296,7 @@ export function createEngine() {
       }
     }
     try {
-      const value = math.evaluate(text, state.scope);
+      const value = parseExpression(math, text).compile().evaluate(state.scope);
       const result = Array.isArray(value?.entries) ? value.entries.at(-1) : value; // "a=1; a+2"
       if (result === undefined || typeof result === 'function') {
         return { ok: true, extra: false, text: 'Done', value: result };
@@ -267,6 +311,20 @@ export function createEngine() {
   return {
     math,
     evaluate,
+    parse: (text) => parseExpression(math, text),
+    /** Memory variables and Ans as text, so they survive closing the app (like the Casio's do). */
+    saveMemory: () => JSON.stringify(
+      Object.fromEntries([...MEMORY_VARS, 'Ans'].map((n) => [n, state.scope.get(n)])),
+      math.replacer,
+    ),
+    restoreMemory(text) {
+      let saved;
+      try { saved = JSON.parse(text, math.reviver); } catch { return; }
+      for (const n of [...MEMORY_VARS, 'Ans']) {
+        const x = saved?.[n];
+        if (typeof x === 'number' || x?.isComplex || x?.isMatrix) state.scope.set(n, x);
+      }
+    },
     get angle() { return state.angle; },
     setAngle(a) {
       if (!(a in ANGLE_TO_RAD)) throw new Error(`Unknown angle mode ${a}`);
@@ -279,7 +337,7 @@ export function createEngine() {
      * The root is stored in the variable, like the Casio.
      */
     solveFor(code, name, guess) {
-      const node = math.parse(code);
+      const node = parseExpression(math, code);
       const f = makeFn(node, state.scope, name);
       const root = newton(f, guess);
       state.scope.set(name, root);
@@ -302,81 +360,6 @@ export function createEngine() {
       return names;
     },
   };
-}
-
-// ---- Numerical methods ----
-
-// Adaptive Gauss–Kronrod (7/15 points).
-const XK = [0.991455371120813, 0.949107912342759, 0.864864423359769, 0.741531185599394,
-  0.586087235467691, 0.405845151377397, 0.207784955007898, 0];
-const WK = [0.022935322010529, 0.063092092629979, 0.104790010322250, 0.140653259715525,
-  0.169004726639267, 0.190350578064785, 0.204432940075298, 0.209482141084728];
-const WG = [0.129484966168870, 0.279705391489277, 0.381830050505119, 0.417959183673469];
-
-function gk15(f, a, b) {
-  const c = (a + b) / 2;
-  const h = (b - a) / 2;
-  let kr = WK[7] * f(c);
-  let ga = WG[3] * f(c);
-  for (let i = 0; i < 7; i++) {
-    const dx = h * XK[i];
-    const s = f(c - dx) + f(c + dx);
-    kr += WK[i] * s;
-    if (i % 2 === 1) ga += WG[(i - 1) / 2] * s;
-  }
-  return [kr * h, Math.abs((kr - ga) * h)];
-}
-
-export function integrate(f, a, b, tol = 1e-12, depth = 0) {
-  if (a === b) return 0;
-  const [val, err] = gk15(f, a, b);
-  if (!Number.isFinite(val)) throw new Error('Math ERROR');
-  if (err <= Math.max(tol, 1e-14 * Math.abs(val)) || depth > 40) return val;
-  const m = (a + b) / 2;
-  return integrate(f, a, m, tol / 2, depth + 1) + integrate(f, m, b, tol / 2, depth + 1);
-}
-
-// Five-point central difference.
-export function derivativeAt(f, a) {
-  const h = 1e-3 * Math.max(1, Math.abs(a));
-  const d = (-f(a + 2 * h) + 8 * f(a + h) - 8 * f(a - h) + f(a - 2 * h)) / (12 * h);
-  if (!Number.isFinite(d)) throw new Error('Math ERROR');
-  return d;
-}
-
-// Newton's method with numeric derivative; tries a few starting points if needed.
-export function newton(f, guess) {
-  const starts = [guess, guess + 1, guess - 1, guess * 10 + 1, -guess * 10 - 1, 0.5];
-  for (const start of starts) {
-    let x = start;
-    for (let i = 0; i < 200; i++) {
-      const y = f(x);
-      if (Math.abs(y) < 1e-14) return x;
-      const d = derivativeAt(f, x);
-      if (!Number.isFinite(d) || d === 0) break;
-      const next = x - y / d;
-      if (!Number.isFinite(next)) break;
-      if (Math.abs(next - x) <= 1e-15 * Math.max(1, Math.abs(x))) {
-        if (Math.abs(f(next)) < 1e-9 * Math.max(1, Math.abs(next))) return next;
-        break;
-      }
-      x = next;
-    }
-  }
-  throw new Error("Can't Solve");
-}
-
-function splitTopLevel(s) {
-  const parts = [];
-  let depth = 0;
-  let cur = '';
-  for (const ch of s) {
-    if (ch === '(' || ch === '[') depth++;
-    if (ch === ')' || ch === ']') depth--;
-    if (ch === ',' && depth === 0) { parts.push(cur); cur = ''; } else cur += ch;
-  }
-  parts.push(cur);
-  return parts;
 }
 
 function niceError(e) {

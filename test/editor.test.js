@@ -119,3 +119,20 @@ test('fraction after a value: the value becomes the numerator (Casio MathIO)', (
   type(ed, '+1');
   assert.equal(calc(ed), 5);
 });
+
+test('an expression survives saving and loading', () => {
+  const ed = new Editor();
+  ed.insert(num('2'));
+  ed.insertTemplate('sqrt');
+  ed.insert(num('9'));
+  ed.insertTemplate('frac'); // 9 becomes the numerator
+  ed.insert(num('4'));
+  const back = Editor.fromJSON(JSON.parse(JSON.stringify(ed)));
+  assert.equal(toCode(back.toTokens()), toCode(ed.toTokens()));
+  // It can be edited further: the cursor is at the end and the slots know their parents.
+  back.left();
+  back.insert(num('1'));
+  back.right();
+  back.insert(num('3'));
+  assert.equal(toCode(back.toTokens()), '2*sqrt(((9)/(4))*1)*3');
+});

@@ -60,11 +60,20 @@ jobs:
       - run: npm run build && npx cap sync android
       - name: Build APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/release.keystore
+        run: |
+          test -n "$KEYSTORE_BASE64" || { echo "::error::The signing key secrets are missing"; exit 1; }
+          echo "$KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE_FILE"
+          ./gradlew assembleRelease --no-daemon
+          rm "$ANDROID_KEYSTORE_FILE"
       - name: Attach APK to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', github.run_number) }}
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk "EngineeringCalculator-${TAG}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "EngineeringCalculator-${TAG}.apk"
           gh release upload "$TAG" "EngineeringCalculator-${TAG}.apk" --clobber

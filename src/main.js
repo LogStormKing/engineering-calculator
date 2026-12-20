@@ -2,6 +2,10 @@ import { createEngine } from './engine.js';
 import { toFraction, formatNumber, setDisplay, display, displayLabel } from './format.js';
 import { initKeypad } from './keypad.js';
 import { initGraph } from './graph.js';
+import { initFormulaBook } from './formulabook.js';
+import { splitTopLevel } from './input.js';
+import { derivativeSteps, equationSteps } from './steps.js';
+import { copyFrom } from './clipboard.js';
 
 const engine = createEngine();
 const $ = (id) => document.getElementById(id);
@@ -15,7 +19,7 @@ const CHIPS = [
   ['Ans', 'Ans', 0], ['log', 'log()', 1], ['ln', 'ln()', 1], ['nCr', 'nCr(, )', 3],
   ['diff', 'diff(, x)', 4, true], ['integrate', 'integrate(, x)', 4, true], ['simplify', 'simplify()', 1, true],
   ['expand', 'expand()', 1, true], ['factor', 'factor()', 1, true], ['ssolve', 'ssolve(, x)', 4, true],
-  ['plot', 'plot()', 1, true],
+  ['plot', 'plot()', 1, true], ['Formulas', () => book.open(), 0, true],
 ];
 
 const HELP = [
@@ -29,6 +33,7 @@ const HELP = [
     ['Pol(x, y) · Rec(r, θ)', 'polar ↔ rectangular; results also go to X and Y'],
     ['Rnd(x)', 'round to the digits shown (Fix / Sci / Norm)'],
     ['fromDeg(x) · fromRad(x) · fromGra(x)', 'DRG▶: an angle given in another unit'],
+    ['1/2x = 1/(2x)', 'a product without * comes before /, like on the Casio'],
     ['a; b', 'several statements (the Casio “:”), last result shown'],
     ['abs, floor, round, Ran(), RanInt(a, b)', ''],
   ]],
@@ -69,12 +74,13 @@ const HELP = [
     ['dms(12, 30, 45)', '12°30\'45" as decimal degrees'],
   ]],
   ['EXTRA (not on the Casio)', [
-    ['diff(f, x)', 'symbolic derivative'],
+    ['diff(f, x)', 'symbolic derivative; Steps on the answer shows the worked solution'],
     ['integrate(f, x)', 'symbolic integral'],
     ['simplify · expand · factor', 'algebra'],
     ['limit(f, x, a)', 'limit'],
-    ['ssolve(eq, x)', 'exact roots, e.g. ssolve(x^2=4, x)'],
+    ['ssolve(eq, x)', 'exact roots, e.g. ssolve(x^2=4, x); Steps for polynomial equations'],
     ['plot(f)', 'draw f(x) in the Graph tab'],
+    ['Formulas', 'saved formulas: fill in what you know, the empty variable is calculated'],
   ], true],
 ];
 
@@ -88,6 +94,16 @@ if (saved.display) {
 }
 let recallIndex = -1;
 
+// Memory variables and Ans are kept when the app closes.
+const MEMORY_KEY = 'calc.memory.v1';
+let savedMemory = localStorage.getItem(MEMORY_KEY);
+engine.restoreMemory(savedMemory);
+function persistMemory() {
+  const now = engine.saveMemory();
+  if (now !== savedMemory) localStorage.setItem(MEMORY_KEY, now);
+  savedMemory = now;
+}
+
 function persist() {
   localStorage.setItem(STORE_KEY, JSON.stringify({
     entries: entries.slice(-200),
@@ -98,6 +114,38 @@ function persist() {
 }
 
 // ---------- rendering ----------
+/** Worked solution for a diff(…) or ssolve(…) line, or null. */
+const stepsCache = new Map();
+function stepsOf(text) {
+  const m = text.match(/^\s*(diff|ssolve)\s*\((.*)\)\s*$/s);
+  if (!m) return null;
+  if (!stepsCache.has(text)) {
+    const args = splitTopLevel(m[2]).map((a) => a.trim());
+    const solve = m[1] === 'diff' ? derivativeSteps : equationSteps;
+    stepsCache.set(text, args.length <= 2 ? solve(args[0], args[1] || 'x') : null);
+  }
+  return stepsCache.get(text);
+}
+
+function renderSteps({ steps }) {
+  const ol = document.createElement('ol');
+  ol.className = 'steps';
+  const part = (cls, text) => {
+    const d = document.createElement('div');
+    d.className = cls;
+    d.textContent = text.replaceAll('*', '·');
+    return d;
+  };
+  for (const s of steps) {
+    const li = document.createElement('li');
+    li.append(part('s-rule', s.rule));
+    if (s.detail) li.append(part('s-detail', s.detail));
+    if (s.text) li.append(part('s-text', s.text));
+    ol.append(li);
+  }
+  return ol;
+}
+
 function renderEntry(entry) {
   const li = document.createElement('li');
   li.className = `entry-row${entry.extra ? ' extra' : ''}${entry.ok ? '' : ' error'}`;
@@ -139,7 +187,35 @@ function renderEntry(entry) {
     a.prepend(sd);
   }
 
+  if (entry.ok && out.textContent) {
+    const copy = document.createElement('button');
+    copy.className = 'copy';
+    copy.textContent = 'Copy';
+    copy.onclick = () => copyFrom(copy, out.textContent);
+    a.append(copy);
+  }
   li.append(q, a);
+
+  const worked = entry.ok && entry.extra ? stepsOf(entry.input) : null;
+  if (worked) {
+    const b = document.createElement('button');
+    b.className = 'sd';
+    b.textContent = 'Steps';
+    b.setAttribute('aria-expanded', 'false');
+    let list = null;
+    b.onclick = () => {
+      if (list) {
+        list.remove();
+        list = null;
+      } else {
+        list = renderSteps(worked);
+        li.append(list);
+        list.scrollIntoView({ block: 'nearest' });
+      }
+      b.setAttribute('aria-expanded', String(!!list));
+    };
+    a.prepend(b);
+  }
   historyEl.append(li);
 }
 
@@ -163,7 +239,7 @@ function renderChips() {
     b.className = `chip${extra ? ' extra' : ''}`;
     b.textContent = label;
     if (extra) b.title = 'EXTRA — not on the fx-991ES Plus';
-    b.onclick = () => insert(text, back);
+    b.onclick = () => (typeof text === 'function' ? text() : insert(text, back));
     box.append(b);
   }
 }
@@ -216,6 +292,7 @@ function calculate() {
   recallIndex = -1;
   input.value = r.ok ? '' : text; // keep the input on error so it can be fixed
   persist();
+  persistMemory();
   renderAll();
 }
 
@@ -268,7 +345,10 @@ document.addEventListener('keydown', (ev) => {
 });
 
 // ---------- modes ----------
-const keypad = initKeypad($('keypad'), engine, { onSettings: settingsChanged });
+const book = initFormulaBook($('book'), engine);
+const keypad = initKeypad($('keypad'), engine, {
+  onSettings: settingsChanged, onChange: persistMemory, onFormulas: (equation) => book.open(equation),
+});
 const graph = initGraph($('graph'));
 let currentMode = ['keypad', 'graph'].includes(saved.mode) ? saved.mode : 'typed';
 

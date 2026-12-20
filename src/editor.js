@@ -1,7 +1,7 @@
 // Expression editor for the keypad. In MathIO it holds templates (fraction, √, power, ∫, …) with
 // slots you move through with ◀ ▶ ▲ ▼, like the fx-991ES Plus natural display.
 // In LineIO it is a flat list of tokens. Either way toTokens() gives flat tokens for toCode().
-import { tok, fn } from './tokens.js';
+import { tok, fn, operandStart } from './tokens.js';
 
 /**
  * Template kinds and their slots, in cursor order.
@@ -51,8 +51,8 @@ export class Editor {
     const { seq } = this.cur;
     let at = this.cur.i;
     if (type === 'frac') {
-      const start = operandStart(seq.items, at);
-      if (start < at) {
+      const start = numeratorStart(seq.items, at);
+      if (start >= 0) {
         node.slots[0].items = seq.items.splice(start, at - start);
         for (const it of node.slots[0].items) if (it.k === 'tpl') reparent(it, node.slots[0]);
         at = start;
@@ -153,6 +153,27 @@ export class Editor {
     return e;
   }
 
+  /** Plain data for saving: tokens as they are, templates as { tpl, slots }. */
+  toJSON() {
+    const plain = (seq) => seq.items.map((it) => (it.k === 'tpl' ? { tpl: it.t, slots: it.slots.map(plain) } : it));
+    return plain(this.root);
+  }
+
+  static fromJSON(items) {
+    const ed = new Editor();
+    const fill = (seq, list) => {
+      for (const it of list) {
+        if (!it.tpl) { seq.items.push(it); continue; }
+        const node = makeTemplate(it.tpl, seq);
+        it.slots.forEach((s, i) => fill(node.slots[i], s));
+        seq.items.push(node);
+      }
+    };
+    fill(ed.root, items);
+    ed.moveToEnd();
+    return ed;
+  }
+
   /** Does any token (at any depth) satisfy pred? */
   some(pred) {
     const walk = (seq) => seq.items.some((it) => (it.k === 'tpl' ? it.slots.some(walk) : pred(it)));
@@ -175,25 +196,14 @@ function verticalTarget(type, slot, dir) {
   return null;
 }
 
-/** Start index of the operand ending at i: a number, a variable, a (…) group or a template. */
-function operandStart(items, i) {
+/**
+ * Start index of the value left of i that the fraction key takes as numerator: a number, a variable,
+ * a (…) group or a template, with its powers. -1 if there is none.
+ */
+function numeratorStart(items, i) {
   let j = i;
-  const prev = items[j - 1];
-  if (!prev) return i;
-  if (prev.k === 'num') {
-    while (j > 0 && items[j - 1].k === 'num') j--;
-    return j;
-  }
-  if (prev.k === 'var' || prev.k === 'tpl') return j - 1;
-  if (prev.k === 'close') {
-    let depth = 0;
-    for (j = i - 1; j >= 0; j--) {
-      const k = items[j].k;
-      if (k === 'close') depth++;
-      if ((k === 'open' || k === 'fn') && --depth === 0) return j;
-    }
-  }
-  return i;
+  while (items[j - 1]?.k === 'post' || items[j - 1]?.t === 'pow') j--;
+  return operandStart(items, j);
 }
 
 function reparent(node, seq) {

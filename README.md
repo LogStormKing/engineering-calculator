@@ -7,8 +7,8 @@ with two ways to use it:
   MATRIX, TABLE, VECTOR), SETUP, MathIO / LineIO, CALC, SOLVE, ∫, d/dx, Σ, STO / RCL, CONST, CONV …
 - **Typed** — write expressions on one line with an editable history.
 
-Features that a pocket calculator does **not** have (graphing, symbolic algebra) are marked
-**EXTRA** in violet, so you know not to look for them on your exam calculator.
+Features that a pocket calculator does **not** have (graphing, symbolic algebra with worked steps,
+the formula book) are marked **EXTRA** in violet, so you know not to look for them on your exam calculator.
 
 Everything runs locally: no account, no network, works offline.
 
@@ -55,5 +55,9 @@ npm run open:android
 Push a tag like `v0.1.0`: the **Release** workflow builds the Windows installer and the APK and
 attaches them to a draft release. The **Web version** workflow publishes `dist/` to GitHub Pages on
 every push to `main` (enable Pages → Source: GitHub Actions once).
+
+The APK is signed with a permanent key, read from the repository secrets `ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. Keep a backup of that key: without it,
+installed apps can no longer be updated.
 
 Icons are drawn by `scripts/make-icons.py`; regenerate everything with `npm run icons`.

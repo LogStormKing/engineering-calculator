@@ -5,7 +5,8 @@ import { tok, num, v, fn, toCode, splitAtEquals, isPower } from './tokens.js';
 import {
   toFraction, formatValue, formatNumber, setDisplay, display, exactForm, factorize, toMixed,
 } from './format.js';
-import { MEMORY_VARS } from './engine.js';
+import { MEMORY_VARS, inCasioRange } from './engine.js';
+import { copyFrom } from './clipboard.js';
 import {
   STAT_TYPES, formatBase, evalBaseN, CONSTANTS, CONVERSIONS, formatDMS, formatEng,
   solveLinear, polyRoots,
@@ -139,9 +140,11 @@ const NEEDS_LEFT = new Set(['op', 'post', 'postfn', 'frac', 'e10', 'nPr', 'nCr',
 
 // SETUP options kept by the keypad (angle and Fix/Sci/Norm live in the engine / format.js).
 const OPTS_KEY = 'calc.keypad.v1';
+const HISTORY_KEY = 'calc.keypad.history.v1';
+const HISTORY_MAX = 50;
 const DEFAULT_OPTS = { io: 'math', fracForm: 'improper', cplx: 'rect', freq: false, comma: false };
 
-export function initKeypad(root, engine, { onSettings }) {
+export function initKeypad(root, engine, { onSettings, onChange, onFormulas }) {
   const opts = { ...DEFAULT_OPTS, ...JSON.parse(localStorage.getItem(OPTS_KEY) || '{}') };
   const saveOpts = () => localStorage.setItem(OPTS_KEY, JSON.stringify(opts));
 
@@ -152,7 +155,10 @@ export function initKeypad(root, engine, { onSettings }) {
     shift: false, alpha: false, hyp: false, sto: false, rcl: false,
     result: null, // { value, frac, showFrac, mixed, label, note, eng, dms, fact, polar, base, polrec }
     error: null, done: false,
-    history: [], histIdx: -1,
+    history: loadHistory(), // { mode, base, ed, text }, oldest first
+    histIdx: -1,
+    pending: null, // history entry whose result is not known yet
+    showHistory: false,
     menu: null, // { title, items: [{ label, run }], digits?, buf?, onNumber?, list?, pages? }
     prompt: null, // { asks: [{ label, get, set }], i, done, saved }
     screen: null, // grid | list | table (mode screens); null = calculation line
@@ -161,19 +167,80 @@ export function initKeypad(root, engine, { onSettings }) {
   };
   const mathIO = () => opts.io === 'math';
 
+  // ---------- history ----------
+  function loadHistory() {
+    try {
+      return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]').map((h) => ({ ...h, ed: Editor.fromJSON(h.ed) }));
+    } catch {
+      return [];
+    }
+  }
+  const saveHistory = () => localStorage.setItem(HISTORY_KEY, JSON.stringify(s.history));
+  /** Only calculations of the current mode: a BASE-N line means something else in COMP. */
+  const modeHistory = () => s.history.filter((h) => h.mode === s.mode);
+
+  function remember(ed) {
+    s.pending = { mode: s.mode, base: s.base, ed: ed.clone(), text: '' };
+    s.history.push(s.pending);
+    if (s.history.length > HISTORY_MAX) s.history.shift();
+    s.histIdx = -1;
+  }
+
+  /** Once the last calculation has a result (or an error), note it in the history and save. */
+  function settle() {
+    if (!s.pending || s.prompt) return;
+    if (s.error) s.pending.text = s.error;
+    else if (s.done && s.result) s.pending.text = resultText(s.result, true);
+    s.pending = null;
+    saveHistory();
+  }
+
+  function recall(h) {
+    s.menu = null;
+    s.screen = null;
+    clearAll();
+    s.base = h.base;
+    s.ed = h.ed.clone();
+    s.ed.moveToEnd();
+    s.showHistory = false;
+  }
+
   // ---------- DOM ----------
   root.innerHTML = `
+    <div class="kbar">
+      <button type="button" data-act="history">History</button>
+      <button type="button" data-act="copy">Copy</button>
+      <button type="button" data-act="formulas" title="EXTRA — not on the fx-991ES Plus">Formulas <span class="badge">EXTRA</span></button>
+    </div>
     <div class="lcd">
       <div class="ind"></div>
       <div class="line"></div>
       <div class="res"></div>
     </div>
-    <div class="pad top"></div>
-    <div class="pad nums"></div>`;
+    <div class="pads">
+      <div class="pad top"></div>
+      <div class="pad nums"></div>
+      <div class="khist" hidden></div>
+    </div>`;
   const lcd = root.querySelector('.lcd');
   const ind = root.querySelector('.ind');
   const line = root.querySelector('.line');
   const res = root.querySelector('.res');
+  const histEl = root.querySelector('.khist');
+  const bar = (act) => root.querySelector(`[data-act=${act}]`);
+  bar('history').onclick = () => { s.showHistory = !s.showHistory; render(); };
+  bar('copy').onclick = () => copyFrom(bar('copy'), copyText());
+  bar('formulas').onclick = () => onFormulas(equation());
+
+  /** "left = right" of the equation on the screen, or null. */
+  function equation() {
+    try {
+      const sides = splitAtEquals(flat());
+      return sides && sides.every((t) => t.length) ? sides.map(toCode).join(' = ') : null;
+    } catch {
+      return null;
+    }
+  }
 
   function keyButton(key) {
     const b = document.createElement('button');
@@ -231,6 +298,7 @@ export function initKeypad(root, engine, { onSettings }) {
   // ---------- key dispatch ----------
   function press(key) {
     s.msg = null;
+    s.showHistory = false;
     if (s.menu) { menuKey(key); render(); return; }
     const f = face(key);
     const memVar = s.mode !== 'BASEN' && f.al && f.al[1].t?.k === 'var' && MEMORY_VARS.includes(f.al[1].t.c) ? f.al[1].t.c : null;
@@ -330,12 +398,13 @@ export function initKeypad(root, engine, { onSettings }) {
   }
 
   function replay(dir) {
-    if (s.prompt || !s.history.length) return;
+    const history = modeHistory();
+    if (s.prompt || !history.length) return;
     if (!s.done && !s.ed.isEmpty() && s.histIdx === -1) return;
-    let i = s.histIdx === -1 ? s.history.length : s.histIdx;
-    i = Math.min(s.history.length - 1, Math.max(0, i + dir));
+    let i = s.histIdx === -1 ? history.length : s.histIdx;
+    i = Math.min(history.length - 1, Math.max(0, i + dir));
     s.histIdx = i;
-    s.ed = s.history[i].clone();
+    s.ed = history[i].ed.clone();
     s.ed.moveToEnd();
     s.done = false;
     s.result = null;
@@ -387,9 +456,17 @@ export function initKeypad(root, engine, { onSettings }) {
     } catch {
       return { ok: false, error: 'Syntax ERROR' };
     }
+    const ansBefore = engine.getVar('Ans');
     const r = engine.evaluate(code);
     if (!r.ok) return { ok: false, error: shortError(r.error) };
     let { value } = r;
+    try {
+      if (typeof value === 'number') value = inCasioRange(value);
+      else if (value?.isComplex) { inCasioRange(value.re); inCasioRange(value.im); }
+    } catch (e) {
+      engine.setVar('Ans', ansBefore);
+      return { ok: false, error: shortError(e) };
+    }
     if (value?.isComplex) {
       if (Math.abs(value.im) < 1e-14) value = value.re;
       else if (s.mode !== 'CMPLX') return { ok: false, error: 'Math ERROR' }; // only CMPLX mode allows i
@@ -428,8 +505,7 @@ export function initKeypad(root, engine, { onSettings }) {
     if (s.prompt) return promptEquals();
     if (s.mode === 'TABLE') return startTable();
     if (s.ed.isEmpty()) return;
-    s.history.push(s.ed.clone());
-    s.histIdx = -1;
+    remember(s.ed);
     let tokens;
     try { tokens = flat(); } catch { s.error = 'Syntax ERROR'; return; }
     // Entered in degrees-minutes-seconds → answer shown in DMS too (Casio does the same).
@@ -448,7 +524,7 @@ export function initKeypad(root, engine, { onSettings }) {
     if (typeof r.value !== 'number') { s.error = 'Math ERROR'; return; }
     engine.setVar('M', engine.getVar('M') + sign * r.value);
     engine.setVar('Ans', r.value);
-    if (!s.done && !s.ed.isEmpty()) s.history.push(s.ed.clone());
+    if (!s.done && !s.ed.isEmpty()) remember(s.ed);
     setResult({ ok: true, value: r.value }, { label: sign > 0 ? 'M+' : 'M−' });
     s.done = true;
   }
@@ -562,7 +638,7 @@ export function initKeypad(root, engine, { onSettings }) {
     s.done = false;
     s.error = null;
     s.result = null;
-    s.history.push(s.ed.clone());
+    remember(s.ed);
     s.prompt = { asks, i: 0, done, saved: s.ed.clone() };
     s.ed = new Editor();
     if (!asks.length) finishPrompt();
@@ -1054,6 +1130,10 @@ export function initKeypad(root, engine, { onSettings }) {
   const dec = (text) => (opts.comma ? String(text).replace(/\./g, ',') : String(text));
 
   function render() {
+    settle();
+    onChange();
+    renderHistory();
+    bar('copy').disabled = !copyText();
     const flags = [];
     if (s.shift) flags.push(['S', 'f-shift']);
     if (s.alpha) flags.push(['A', 'f-alpha']);
@@ -1305,6 +1385,82 @@ export function initKeypad(root, engine, { onSettings }) {
     node.append(dec(formatValue(value, engine.math)));
   }
 
+  /** A value as one line of text, in the form the display shows it. */
+  function valueText(value, o) {
+    if (o.base) return formatBase(value, o.base);
+    const special = (value?.isComplex && o.polar)
+      || (typeof value === 'number' && (o.fact || o.dms || (o.eng !== null && o.eng !== undefined)));
+    if (special) { // already one line on the display
+      const box = el('span');
+      appendValue(box, value, o);
+      return box.textContent;
+    }
+    if (typeof value === 'number' && o.showFrac) {
+      const frac = toFraction(value);
+      if (frac) {
+        const mixed = o.mixed ? toMixed({ n: Math.abs(frac.n), d: frac.d }) : null;
+        return mixed ? `${frac.n < 0 ? '−' : ''}${mixed.whole} ${mixed.n}/${mixed.d}` : `${frac.n}/${frac.d}`;
+      }
+      const ex = mathIO() && display.kind === 'norm' ? exactForm(value) : null;
+      if (ex) {
+        const [k, sign] = ex.kind === 'surd' ? [ex.coef, ex.sign] : [Math.abs(ex.n), ex.n];
+        const d = ex.kind === 'surd' ? ex.den : ex.d;
+        return `${sign < 0 ? '−' : ''}${k === 1 ? '' : k}${ex.kind === 'surd' ? `√${ex.rad}` : 'π'}${d === 1 ? '' : `/${d}`}`;
+      }
+    }
+    return dec(formatValue(value, engine.math));
+  }
+
+  function resultText(r, withLabel) {
+    if (r.polrec && r.value?.isMatrix) {
+      const names = r.polrec === 'Pol' ? ['r', 'θ'] : ['X', 'Y'];
+      return r.value.toArray().map((x, i) => `${names[i]}=${valueText(x, { showFrac: true })}`).join(', ');
+    }
+    const text = valueText(r.value, { ...r, base: s.mode === 'BASEN' ? (r.base ?? s.base) : null });
+    return (withLabel && r.label ? r.label : '') + text;
+  }
+
+  /** What the Copy button copies: the result on the screen, or the solutions of EQN. */
+  function copyText() {
+    if (s.menu || s.error) return '';
+    if (s.screen) {
+      if (s.screen.type !== 'list') return '';
+      return s.screen.items.map((it) => `${it.label}${valueText(it.value, { showFrac: s.screen.showFrac })}`).join(', ');
+    }
+    return s.done && s.result ? resultText(s.result, false) : '';
+  }
+
+  function renderHistory() {
+    bar('history').classList.toggle('on', s.showHistory);
+    histEl.hidden = !s.showHistory;
+    if (!s.showHistory) return;
+    const rows = modeHistory();
+    histEl.replaceChildren();
+    if (!rows.length) {
+      histEl.append(el('div', 'khist-empty', `No calculations in ${MODE_LABEL[s.mode]} yet`));
+      return;
+    }
+    for (const h of rows) {
+      const b = el('button', 'khist-row');
+      b.type = 'button';
+      b.onclick = () => { recall(h); render(); };
+      const q = el('div', 'khist-q');
+      renderEditor(q, h.ed, false);
+      b.append(q, el('div', 'khist-a', h.text));
+      histEl.append(b);
+    }
+    const clear = el('button', 'khist-clear', 'Clear this history');
+    clear.type = 'button';
+    clear.onclick = () => {
+      s.history = s.history.filter((h) => h.mode !== s.mode);
+      s.histIdx = -1;
+      saveHistory();
+      render();
+    };
+    histEl.append(clear);
+    histEl.scrollTop = histEl.scrollHeight;
+  }
+
   function renderResult() {
     const r = s.result;
     if (r.note) res.append(el('div', 'note', dec(r.note)));
@@ -1437,7 +1593,7 @@ export function initKeypad(root, engine, { onSettings }) {
   const HEX_KEYS = { a: 'neg', b: 'dmsk', c: 'hyp', d: 'sin', e: 'cos', f: 'tan' };
   function onKeyDown(ev) {
     if (root.hidden || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-    if (ev.target instanceof HTMLInputElement) return;
+    if (ev.target instanceof HTMLInputElement || document.querySelector('.help:not([hidden])')) return;
     if (ev.key === ',') { ev.preventDefault(); insert(tok(',', ',', 'comma')); render(); return; }
     let id = /^[0-9]$/.test(ev.key) ? `d${ev.key}` : KEYMAP[ev.key];
     if (!id && s.mode === 'BASEN') id = HEX_KEYS[ev.key.toLowerCase()];
