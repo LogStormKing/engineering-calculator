@@ -1156,7 +1156,7 @@ export function initKeypad(root, engine, { onSettings, onChange, onFormulas }) {
     line.replaceChildren();
     res.replaceChildren();
     res.className = 'res';
-    lcd.classList.toggle('wide', !!(s.menu?.list || s.screen));
+    lcd.scrollTop = 0;
 
     if (s.menu) return renderMenu();
     if (s.screen) {
@@ -1514,6 +1514,9 @@ export function initKeypad(root, engine, { onSettings, onChange, onFormulas }) {
     return t.length > 9 ? `${t.slice(0, 8)}…` : t;
   };
 
+  /** Table rows that fit on the display next to the title, the header and the value line. */
+  const gridRows = () => Math.min(4, Math.max(2, Math.floor((lcd.clientHeight - 92) / 20)));
+
   function renderGrid(g) {
     line.append(el('div', 'mtitle', g.title));
     const t = el('table', 'grid');
@@ -1522,7 +1525,7 @@ export function initKeypad(root, engine, { onSettings, onChange, onFormulas }) {
     for (const c of g.cols) head.append(el('th', null, c));
     t.append(head);
     const totalRows = g.growable ? g.data.length + 1 : g.data.length;
-    const visible = 4;
+    const visible = gridRows();
     const first = Math.max(0, Math.min(g.r - visible + 2, totalRows - visible));
     for (let r = first; r < Math.min(totalRows, first + visible); r++) {
       const tr = el('tr');
@@ -1565,7 +1568,7 @@ export function initKeypad(root, engine, { onSettings, onChange, onFormulas }) {
     const head = el('tr');
     head.append(el('th'), el('th', null, 'X'), el('th', null, 'F(X)'));
     t.append(head);
-    const visible = 4;
+    const visible = gridRows();
     const first = Math.max(0, Math.min(tb.i - 1, tb.rows.length - visible));
     for (let r = first; r < Math.min(tb.rows.length, first + visible); r++) {
       const tr = el('tr');
